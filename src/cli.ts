@@ -8,8 +8,10 @@ import { runFullTargetFallback } from './execution/run-full-target-fallback.js';
 import type { TestRunner } from './execution/test-runner.js';
 import type { ValidationTarget } from './validation/validation-target.js';
 import type { SelectionResult } from './selection/select-tests.js';
+import type { SelectionConfig } from './config/forge-config.js';
 
-import { planValidationTargets } from './validation/plan-validation-targets.js';
+import { planValidationTargets, type ValidationPlan } from './validation/plan-validation-targets.js';
+import { formatChange, writeChangeSelection, writePlanningFailure } from './validation/report-change-selection.js';
 import { loadForgeConfig } from './config/load-forge-config.js';
 import { resolveTargetConfigs } from './config/resolve-target-configs.js';
 import { createValidationTargets } from './validation/create-validation-targets.js';
@@ -22,9 +24,13 @@ interface LegacyCliServices {
 
 interface TargetCliServices {
   targets: ValidationTarget[];
+  selection?: SelectionConfig;
 }
 
 type CliServices = LegacyCliServices | TargetCliServices;
+
+const allChangesExcluded = 'Execution: not-run (all changes excluded by configuration).\n';
+const removedPathUnassessed = 'Execution: not-run (removed path impact is unassessed).\n';
 
 export async function main(
   args = process.argv.slice(2),
@@ -42,6 +48,7 @@ export async function main(
 
       services = {
         targets: createValidationTargets(config, resolved),
+        ...(config.selection ? { selection: config.selection } : {}),
       };
     }
 
@@ -57,33 +64,35 @@ export async function main(
         const repoRoot = process.cwd();
 
         let selection: SelectionResult;
+        let planningFailure: ValidationPlan['failure'];
 
         if ('targets' in services) {
-          const result = await planValidationTargets(changes, services.targets, repoRoot);
+          const result = await planValidationTargets(changes, services.targets, repoRoot, services.selection);
+          writeChangeSelection(result);
+          planningFailure = result.failure;
+
+          if (result.assessments.every(({ kind }) => kind === 'excluded')) {
+            process.stdout.write(allChangesExcluded);
+          }
 
           selection = {
             selectedTests: result.plans.flatMap((plan) => plan.selection.selectedTests),
-            unmappedChanges: [
-              ...result.unmatchedChanges,
-              ...result.plans.flatMap((plan) => plan.selection.unmappedChanges),
-            ],
+            unmappedChanges: [...result.unmatchedChanges, ...result.unmappedChanges],
           };
         } else {
           const testFiles = await services.discoverTestFiles(repoRoot);
           selection = await services.planSelection(changes, testFiles, repoRoot);
+          const fileLabel = changes.length === 1 ? 'file' : 'files';
+
+          process.stdout.write(`Detected ${changes.length} changed ${fileLabel}:\n`);
+          for (const change of changes) {
+            process.stdout.write(`${formatChange(change)}\n`);
+          }
         }
 
-        const fileLabel = changes.length === 1 ? 'file' : 'files';
-
-        process.stdout.write(`Detected ${changes.length} changed ${fileLabel}:\n`);
-
-        for (const change of changes) {
-          const path = change.previousPath ? `${change.previousPath} -> ${change.path}` : change.path;
-
-          process.stdout.write(`${change.status}\t${path}\n`);
-        }
-
-        process.stdout.write('\nSelected tests:\n');
+        process.stdout.write(
+          planningFailure ? '\nSelected tests from completed assessments:\n' : '\nSelected tests:\n',
+        );
 
         if (selection.selectedTests.length === 0) {
           process.stdout.write('  None\n');
@@ -93,13 +102,15 @@ export async function main(
           }
         }
 
-        process.stdout.write('\nUnmapped changes:\n');
+        process.stdout.write(
+          planningFailure ? '\nUnmapped changes in completed assessments:\n' : '\nUnmapped changes:\n',
+        );
 
         if (selection.unmappedChanges.length === 0) {
           process.stdout.write('  None\n');
         } else {
           for (const change of selection.unmappedChanges) {
-            process.stdout.write(`  ${change.status}\t${change.path}\n`);
+            process.stdout.write(`  ${formatChange(change)}\n`);
           }
         }
 
@@ -109,6 +120,11 @@ export async function main(
           const changeLabel = unmappedCount === 1 ? 'change has' : 'changes have';
 
           process.stdout.write(`\nSelection incomplete: ${unmappedCount} ${changeLabel} no known test mapping.\n`);
+        }
+
+        if (planningFailure) {
+          writePlanningFailure(planningFailure);
+          return 1;
         }
 
         return 0;
@@ -125,7 +141,24 @@ export async function main(
         const repoRoot = process.cwd();
 
         if ('targets' in services) {
-          const { plans, unmatchedChanges } = await planValidationTargets(changes, services.targets, repoRoot);
+          const result = await planValidationTargets(changes, services.targets, repoRoot, services.selection);
+          writeChangeSelection(result);
+
+          const { assessments, failure, plans, removedChanges, unmatchedChanges } = result;
+          if (failure) {
+            writePlanningFailure(failure);
+            return 1;
+          }
+
+          if (assessments.every(({ kind }) => kind === 'excluded')) {
+            process.stdout.write(allChangesExcluded);
+            return 0;
+          }
+
+          if (removedChanges.length > 0) {
+            process.stdout.write(removedPathUnassessed);
+            return 1;
+          }
 
           if (unmatchedChanges.length > 0) {
             console.error('Selection incomplete. Some changes have no validation target.');
@@ -138,8 +171,6 @@ export async function main(
               console.error('Selection incomplete. Execution requires a fallback policy.');
             } else if (plans.length !== 1) {
               console.error('Full-target fallback refused: exactly one affected validation target is required.');
-            } else if (changes.some((change) => change.status === 'renamed')) {
-              console.error('Full-target fallback refused: renames require a known scope for both paths.');
             } else {
               await runFullTargetFallback(blockedPlan, repoRoot);
             }
@@ -171,6 +202,11 @@ export async function main(
           }
 
           return exitCode;
+        }
+
+        if (changes.some(({ status }) => status === 'renamed' || status === 'deleted')) {
+          process.stdout.write(removedPathUnassessed);
+          return 1;
         }
 
         const testFiles = await services.discoverTestFiles(repoRoot);

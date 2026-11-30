@@ -42,9 +42,33 @@ Subprocess entry points passed as file paths, such as Forge's Vitest worker, are
 
 See [#14 — TypeScript path alias resolution](https://github.com/zerogravit1/forge/issues/14) and [PR #23](https://github.com/zerogravit1/forge/pull/23) for implementation details and regression evidence.
 
+### Configured change exclusions
+
+Add an optional top-level `selection.exclude` list to `forge.config.json` to exclude specific paths from triggering test selection across the repository. This example covers the root README and Markdown files under `docs/`.
+
+```json
+{
+  "selection": {
+    "exclude": ["README.md", "docs/**/*.md"]
+  }
+}
+```
+
+Rules match repository-relative paths using `/` separators. Literal matching is case-sensitive, and a literal `README.md` matches only at the root. Within a path segment, `*` matches any number of characters and `?` matches one character. Character classes support lists such as `[ab]`, ascending ranges such as `[a-z]`, and negation with a leading `!` or `^`. Class matching follows Node's behavior on the host. A whole `**` segment spans zero or more directories, so `docs/**/*.md` covers Markdown files directly in `docs/` and in its subdirectories. Name a leading dot explicitly to match a dot-prefixed path segment, as in `.github/*.yml`.
+
+Use positive rules. Absolute paths, drive prefixes, backslashes, empty segments, `.` and `..` segments, leading `!`, brace expansions, extended globs such as `@(a|b)`, and `**` inside a segment are rejected. A class must be closed and contain at least one member after its optional negation. Stray or nested brackets, path separators inside a class, and descending ranges are invalid. Forge rejects malformed rules when loading configuration.
+
+Forge uses the first matching rule in configuration order for each path. A rename is excluded only when both its previous and current paths match, and each can match a different rule. With a valid configuration loaded, a change to `forge.config.json` requests each configured target's full discovered inventory. This includes renames with that path on either side.
+
+Both `plan` and `run` list excluded changes under **Excluded changes (configured intent)** with the matching rule and configuration source. If every detected change is excluded, Forge reports execution as `not-run` and exits successfully. An exclusion only removes a change trigger. The file remains available to test discovery and dependency analysis when another change triggers selection.
+
+If target discovery or analysis fails, Forge retains completed change assessments and exclusions, reports unfinished assessments as unassessed, and exits `1` before execution.
+
 ### Full-target fallback
 
-Set `"execution": { "onUnmappedChanges": "full-target" }` on a TypeScript/Vitest target in `forge.config.json` to allow `forge run` to attempt its full configured test inventory when the target has an unmapped change. Omitting the setting or choosing `strict` preserves strict refusal. The first implementation supports one affected target with a nonempty inventory. Unmatched changes and renames block fallback.
+Set `"execution": { "onUnmappedChanges": "full-target" }` on a TypeScript/Vitest target in `forge.config.json` to allow `forge run` to attempt its full configured test inventory when the target has an unmapped change. Omitting the setting or choosing `strict` preserves strict refusal. The first implementation supports one affected target with a nonempty inventory. Unmatched changes block fallback.
+
+For an active rename, Forge reports the destination assessment and the former path's scope under the current configuration. The former dependency impact remains unassessed with current-tree analysis. An active deletion has the same limitation. `run` exits `1` before ordinary execution or fallback for either case, including when a configuration sweep requested the full inventory.
 
 Fallback uses the target's normal Vitest configuration, including skips. It reports the original mapping gap, requested scope, observed execution evidence, and subprocess status. Forge returns exit `1` after fallback because the original selection remains incomplete. A change to `forge.config.json` itself follows the existing configuration-change path, which selects the discovered inventory of each configured target.
 

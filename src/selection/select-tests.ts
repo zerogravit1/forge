@@ -4,18 +4,25 @@ import type { TestDependency } from '../models/test-dependency.js';
 export interface SelectionResult {
   selectedTests: string[];
   unmappedChanges: GitChange[];
+  uncertainTests?: {
+    testFile: string;
+    unresolved: NonNullable<TestDependency['unresolvedDependencies']>;
+  }[];
 }
 
 export function selectTests(changedFiles: GitChange[], testDependencies: TestDependency[]): SelectionResult {
+  const uncertainTests: NonNullable<SelectionResult['uncertainTests']> = [];
   const testFiles = testDependencies
     .filter((testDependency) => {
-      const knownImpact = changedFiles.some(
+      const unresolved = testDependency.unresolvedDependencies;
+      if (changedFiles.length > 0 && unresolved?.length) {
+        uncertainTests.push({ testFile: testDependency.testFile, unresolved });
+        return true;
+      }
+
+      return changedFiles.some(
         (change) => testDependency.testFile === change.path || testDependency.dependencies.includes(change.path),
       );
-
-      const uncertainImpact = changedFiles.length > 0 && (testDependency.unresolvedDependencies?.length ?? 0) > 0;
-
-      return knownImpact || uncertainImpact;
     })
     .map((testDependency) => testDependency.testFile);
 
@@ -30,5 +37,6 @@ export function selectTests(changedFiles: GitChange[], testDependencies: TestDep
   return {
     selectedTests: testFiles,
     unmappedChanges,
+    ...(uncertainTests.length > 0 ? { uncertainTests } : {}),
   };
 }

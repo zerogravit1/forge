@@ -20,7 +20,7 @@ The contract must not depend on Launchpad, Docker, Kubernetes, a database, a bro
 - `kind`: `plan` or `run`, identifying the requested operation.
 - `producer`: Forge package version and source revision where available.
 - `input`: repository revision/dirty state, comparison references and resolved SHAs, configuration path/digest, normalized changed-file records.
-- `analysis`: explicit completeness status; per-target discovery results; per-discovered-test selection decisions and their evidence; unresolved edges and unmatched changes.
+- `analysis`: explicit completeness status, per-target discovery results, per-discovered-test decisions and their evidence, and an assessment of each changed file. Include unresolved edges, unmatched changes, and configured exclusions.
 - `execution`: explicit state (`not-run`, `completed`, `incomplete`) and per-target requested versus **observed** test identities. Retain test outcomes, observation completeness, shutdown evidence, and process exit status as separate facts. When fallback is authorized and used, record its policy, scope, and observed outcome. A plan report must use `not-run`.
 - `summary`: independent selection and validation statuses; measured timings. Validation is `passed`, `failed`, `incomplete`, or `not-run`.
 - `metadata` (optional): generation timestamp and non-decisional display information. Do not include volatile values in a canonical comparison hash without documenting them.
@@ -80,6 +80,10 @@ This fabricated fixture maps the changed file to two tests. The subprocess relat
 
 ## Required decision semantics
 
+Assess every detected change, including changes excluded by configuration. An intentional exclusion records the Git status, changed path, matching rule, and configuration source. An excluded rename records the rule for each endpoint. Exclusions govern change triggers. Test inventories and dependency analysis can still include those files. Report an all-excluded comparison as `not-run` under the configured policy. [Change accounting and configured exclusions](https://github.com/zerogravit1/forge/issues/31)
+
+Record target matches separately from dependency mappings. A file may remain unmapped inside a matched target or have no matching target. A configuration change selects the full discovered inventories of the configured targets and has a separate selection reason. Record known uncertainty alongside mapping so that a known test consumer and an unresolved relationship can both be visible.
+
 Each discovered test has one decision:
 
 - `selected`: must include the direct change, known dependency path, configuration change, or conservative uncertainty/fallback that caused selection.
@@ -94,14 +98,18 @@ A complete selection requires defensible decisions for all in-scope discovered t
 
 ### Current selection gate
 
-The current `run` selection gate returns exit `1` before starting any runner when planning reports an unmatched change (no validation target) or an unmapped change within a target (no known test mapping). A run can clear this gate while broader uncertainty remains. A known dependency can map a change even when another consumer is untracked, and recognized unresolved imports can add tests through conservative selection. [Current CLI gate](https://github.com/zerogravit1/forge/blob/9702b8235e6d0d9d599561edb6f2980e04e725d8/src/cli.ts#L124-L154) · [Selection rules](https://github.com/zerogravit1/forge/blob/9702b8235e6d0d9d599561edb6f2980e04e725d8/src/selection/select-tests.ts#L9-L33)
+`run` returns exit `1` before starting a runner when an active change has no matching target. Strict mode also refuses changes without a known test mapping in a matched target. Full-target fallback is opt-in for a single affected TypeScript/Vitest target with a nonempty discovery inventory. Fallback retains the original mapping gap and returns exit `1`, regardless of its test outcomes. [Fallback issue #29](https://github.com/zerogravit1/forge/issues/29) · [PR #30](https://github.com/zerogravit1/forge/pull/30)
+
+A run can clear the gate while broader uncertainty remains. A known dependency can map a change even when another consumer is untracked, and recognized unresolved imports can add tests through conservative selection. Configured exclusions apply before the gate and are reported with their matching rules. [Change accounting and configured exclusions](https://github.com/zerogravit1/forge/issues/31)
+
+An unfinished target assessment preserves completed decisions and exclusion attribution. Record the failure and unassessed scope separately from completed mapping gaps. Both commands exit `1` when discovery or analysis fails. For active renames, preserve the former path and its current configured scope alongside the destination assessment. The former dependency impact of active renames and deletions remains unassessed with current-tree analysis, so `run` stops before ordinary execution or fallback, including after a configuration sweep. [PR #32](https://github.com/zerogravit1/forge/pull/32)
 
 ### Proposed outcome and fallback rules
 
 - Require a defensible validation scope, reconciled observations of intended tests, and evidence that required execution and lifecycle phases succeeded before reporting `validation: passed`. A zero process exit supplies only one part of that evidence.
 - Missing or contradictory test results and unverified required shutdown keep the evidence incomplete. The shutdown marker establishes that Vitest's close sequence returned. The runner version and configuration can affect how teardown errors are reported.
 - Report a known test, runner, or required lifecycle failure as failed while preserving any incomplete selection or observations. Keep the reason for an intentional no-test run distinct from failed discovery or missing tests. A `plan` reports execution and validation as `not-run`.
-- An explicitly approved fallback would need a detected selection gap, a defensible scope, and independent execution evidence. Preserve the original incomplete selection even if fallback execution passes. How to act on broader uncertainty, and how to represent fallback and its exit behavior publicly, remain decisions for policy work.
+- Record the fallback policy, requested and observed scope, original selection gap, and exit status as separate facts. Preserve the original incomplete selection even if fallback execution passes. Policy work can define how to act on broader uncertainty and how to represent fallback publicly.
 
 ## Reproducibility and portability
 
@@ -124,7 +132,9 @@ Timing fields must be measured, labeled by operation, and nullable when unavaila
 9. Identical fixture and versioned inputs yield structurally equivalent canonical evidence.
 10. Planning and full-suite baselines record observed durations without inventing missing metrics.
 11. Use a worker-only change with direct and transitive subprocess launch fixtures and an unrelated-change control. Prove inclusion or report bounded uncertainty. Independently verify any claimed exclusion.
-12. Interrupted teardown can preserve passing test observations and exit zero while shutdown is unverified. For any approved fallback, test an established target scope, unknown scope, and known failure with incomplete selection.
+12. Interrupted teardown can preserve passing test observations and exit zero while shutdown is unverified. Test fallback with an established target scope, unknown scope, and a known failure with incomplete selection.
+13. Explicit exclusions account for every excluded change. Test overlapping rules, two-sided renames, exclusions-only comparisons, and mixed changes where an excluded file remains in dependency analysis or the test inventory.
+14. A discovery failure preserves established exclusions and mapping decisions and reports unfinished assessments. A cross-target rename with a passing destination and a failing former consumer must stop execution when the former impact is unassessed. A comparison against a deletion remains unassessed even if the analyzed checkout still contains the file.
 
 The expected test mapping must come from each fixture's independently declared dependency relationships, **not** from the Forge-produced plan.
 
@@ -139,7 +149,7 @@ Retain the worker-only and full PR #28 refusal cases below as controls for a det
 
 ## Established baseline and remaining interface gaps
 
-[PR #28](https://github.com/zerogravit1/forge/pull/28) completed the private Vitest execution-evidence increment. Independent review approved head [`0287f05`](https://github.com/zerogravit1/forge/commit/0287f0574deb6a889d3388d876e3fc98b53922ed), and it was merged into `develop` as [`9702b82`](https://github.com/zerogravit1/forge/commit/9702b8235e6d0d9d599561edb6f2980e04e725d8). The concrete runner returns invocation-bound requested and observed specifications, case counts, reconciliation, shutdown status, and subprocess exit status. The parent checks project identity against the worker's Vitest discovery inventory. `SelectionResult` still exposes `selectedTests` and `unmappedChanges`, and the shared `TestRunner` interface still exposes only `exitCode`. Selection provenance and carrying observations through the shared runner and CLI boundaries remain open.
+[PR #28](https://github.com/zerogravit1/forge/pull/28) completed the private Vitest execution-evidence increment. Independent review approved head [`0287f05`](https://github.com/zerogravit1/forge/commit/0287f0574deb6a889d3388d876e3fc98b53922ed), and it was merged into `develop` as [`9702b82`](https://github.com/zerogravit1/forge/commit/9702b8235e6d0d9d599561edb6f2980e04e725d8). The concrete runner returns invocation-bound requested and observed specifications, case counts, reconciliation, shutdown status, and subprocess exit status. The parent checks project identity against the worker's Vitest discovery inventory. The shared `TestRunner` interface exposes `exitCode`. Typed dependency provenance and carrying observations through the shared runner and CLI boundaries remain open.
 
 An independent control on the locked Vitest 5.0.5 version showed one passing case and exit zero after interrupted teardown, with shutdown unverified. A separate control reached the shutdown marker despite a teardown error. Vitest 4.1.12 and Vitest 5.0.5 with `dangerouslyIgnoreUnhandledErrors` enabled could log that error and exit zero. Any public success decision needs evidence for required lifecycle outcomes beyond a completed shutdown marker and exit zero.
 
@@ -147,11 +157,13 @@ A worker-only plan on the pre-PR base [`cc4bf53`](https://github.com/zerogravit1
 
 ## Proposed implementation order
 
-1. **Completed:** Preserve private, invocation-bound Vitest observations and reconciliation in PR #28.
-2. Refine fallback execution before increment 2. Keep the current refusal behavior as the default. Start with gaps the current gate reports. Evaluate opt-in full-target execution for unmapped changes only when the affected target and its boundaries are established. A change with no matching target still stops execution. Agree on evidence and verification requirements before approving any implementation or exit policy.
-3. Preserve dependency provenance and uncertainty during TypeScript selection. Track subprocess dependency discovery as separate work. Use direct launch, transitive launch, and unrelated-change controls to test its boundaries.
-4. Revisit the portable draft after selection and fallback facts are established. Review semantics, field names, privacy, compatibility, and schema versioning before approving the schema and its fixtures.
-5. Emit a deterministic plan artifact, then a verified run artifact that retains selected and observed scope, failure, and incompleteness.
-6. Reproduce results independently and in CI before publishing comparable measurements and limitations.
+1. **Completed in PR #28.** Preserve private, invocation-bound Vitest observations and reconciliation. [PR #28](https://github.com/zerogravit1/forge/pull/28)
+2. **Completed in PR #30.** Preserve strict refusal by default and allow bounded opt-in fallback for an unmapped change. Keep the original mapping gap and exit `1` after fallback. [PR #30](https://github.com/zerogravit1/forge/pull/30)
+3. **Current work order.** Account for every detected change and report configured exclusions with the matching rule and configuration source. Preserve target matching, mapping, and known uncertainty in the human-readable report. [#31](https://github.com/zerogravit1/forge/issues/31)
+4. Preserve typed dependency provenance and uncertainty through TypeScript selection. Verify direct, transitive, alias, and unresolved relationships.
+5. Discover bounded subprocess dependencies. Test direct and transitive launches, the Forge Vitest worker, and unrelated-change controls.
+6. Define a versioned selection schema and approve example fixtures. Specify canonical ordering and the source tree, configuration, and producer inputs required to reproduce an artifact.
+7. Emit a deterministic `plan` artifact. Reproduce selection independently and in CI using known mappings, exclusion controls, and native Vitest execution.
+8. Define the public `run` artifact with selected and observed scope, failures, and incomplete evidence. Publish comparable measurements and limitations after independent verification.
 
 See [#26](https://github.com/zerogravit1/forge/issues/26). Keep the Java defects [#11](https://github.com/zerogravit1/forge/issues/11), [#12](https://github.com/zerogravit1/forge/issues/12), [#15](https://github.com/zerogravit1/forge/issues/15), and [#16](https://github.com/zerogravit1/forge/issues/16) visible rather than implying this TypeScript-focused milestone resolves them.

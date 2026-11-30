@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-import type { ForgeConfig, UnmappedChangesPolicy } from './forge-config.js';
+import { forgeConfigPath, type ForgeConfig, type SelectionConfig, type UnmappedChangesPolicy } from './forge-config.js';
 
 export async function loadForgeConfig(repoRoot: string): Promise<ForgeConfig> {
-  const configPath = resolve(repoRoot, 'forge.config.json');
+  const configPath = resolve(repoRoot, forgeConfigPath);
   const contents = await readFile(configPath, 'utf8');
 
   const parsed: unknown = JSON.parse(contents);
@@ -32,6 +32,7 @@ export function validateForgeConfig(parsedConfig: unknown): ForgeConfig {
 
   return {
     version: parsedConfig.version,
+    ...(Object.hasOwn(parsedConfig, 'selection') && { selection: validateSelection(parsedConfig.selection) }),
     roots: validateRoots(parsedConfig.roots),
     adapters: validateAdapters(parsedConfig.adapters),
     runners: validateRunners(parsedConfig.runners),
@@ -51,6 +52,77 @@ function objectValidator(objectName: string, config: Record<string, unknown>): v
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function validateSelection(value: unknown): SelectionConfig {
+  if (!isRecord(value)) {
+    throw new Error('Invalid Forge configuration: selection must be an object');
+  }
+
+  if (Object.keys(value).some((key) => key !== 'exclude')) {
+    throw new Error('Invalid Forge configuration: selection only supports exclude');
+  }
+
+  if (!Object.hasOwn(value, 'exclude')) {
+    return {};
+  }
+
+  const { exclude } = value;
+  if (!isStringArray(exclude)) {
+    throw new Error('Invalid Forge configuration: selection.exclude must be an array of strings');
+  }
+
+  for (const [index, rule] of exclude.entries()) {
+    if (
+      rule.trim() === '' ||
+      rule.length > 65_536 ||
+      rule.startsWith('!') ||
+      /^[A-Za-z]:/.test(rule) ||
+      rule.includes('\\') ||
+      rule.includes('\0') ||
+      /[{}]|[?*+@!]\(/.test(rule) ||
+      rule
+        .split('/')
+        .some(
+          (segment) =>
+            segment === '' || segment === '.' || segment === '..' || (segment !== '**' && segment.includes('**')),
+        )
+    ) {
+      throw new Error(
+        `Invalid Forge configuration: selection.exclude[${index}] must be a supported repository-relative glob`,
+      );
+    }
+    if (!hasWellFormedCharacterClasses(rule)) {
+      throw new Error(`Invalid Forge configuration: selection.exclude[${index}] has a malformed character class`);
+    }
+  }
+
+  return { exclude };
+}
+
+function hasWellFormedCharacterClasses(rule: string): boolean {
+  for (let index = 0; index < rule.length; index++) {
+    if (rule[index] === ']') return false;
+    if (rule[index] !== '[') continue;
+
+    const end = rule.indexOf(']', index + 1);
+    if (end === -1) return false;
+
+    const members = rule.slice(index + 1, end);
+    if (!members || members === '!' || members === '^' || members.includes('[') || members.includes('/')) {
+      return false;
+    }
+
+    // JavaScript checks the range syntax. Node's glob matcher still decides what matches.
+    try {
+      new RegExp(`[${members.replace(/^!/, '^')}]`, 'u');
+    } catch {
+      return false;
+    }
+    index = end;
+  }
+
+  return true;
 }
 
 function validateRoots(value: unknown): ForgeConfig['roots'] {
