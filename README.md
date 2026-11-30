@@ -42,9 +42,27 @@ Subprocess entry points passed as file paths, such as Forge's Vitest worker, are
 
 See [#14 — TypeScript path alias resolution](https://github.com/zerogravit1/forge/issues/14) and [PR #23](https://github.com/zerogravit1/forge/pull/23) for implementation details and regression evidence.
 
+### Configured change exclusions
+
+Add an optional top-level `selection.exclude` list to `forge.config.json` to exclude specific paths from triggering test selection across the repository. This example covers the root README and Markdown files under `docs/`.
+
+```json
+{
+  "selection": {
+    "exclude": ["README.md", "docs/**/*.md"]
+  }
+}
+```
+
+Rules match case-sensitive, repository-relative paths using `/` separators. A literal `README.md` matches only at the root. Within a path segment, `*` matches any number of characters, `?` matches one character, and `[ab]` matches either listed character. A whole `**` segment spans zero or more directories, so `docs/**/*.md` covers Markdown files directly in `docs/` and in its subdirectories. Name a leading dot explicitly to match a dot-prefixed path segment, as in `.github/*.yml`.
+
+Use positive rules. Absolute paths, drive prefixes, backslashes, empty segments, `.` and `..` segments, leading `!`, brace expansions, extended globs such as `@(a|b)`, and `**` inside a segment are rejected. Forge uses the first matching rule in configuration order for each path. A rename is excluded only when both its previous and current paths match, and each can match a different rule. With a valid configuration loaded, a change to `forge.config.json` selects each configured target's full discovered inventory. This includes renames with that path on either side.
+
+Both `plan` and `run` list excluded changes under **Excluded changes (configured intent)** with the matching rule and configuration source. If every detected change is excluded, Forge reports execution as `not-run` and exits successfully. An exclusion only removes a change trigger. The file remains available to test discovery and dependency analysis when another change triggers selection.
+
 ### Full-target fallback
 
-Set `"execution": { "onUnmappedChanges": "full-target" }` on a TypeScript/Vitest target in `forge.config.json` to allow `forge run` to attempt its full configured test inventory when the target has an unmapped change. Omitting the setting or choosing `strict` preserves strict refusal. The first implementation supports one affected target with a nonempty inventory. Unmatched changes and renames block fallback.
+Set `"execution": { "onUnmappedChanges": "full-target" }` on a TypeScript/Vitest target in `forge.config.json` to allow `forge run` to attempt its full configured test inventory when the target has an unmapped change. Omitting the setting or choosing `strict` preserves strict refusal. The first implementation supports one affected target with a nonempty inventory. Unmatched changes and active renames block fallback.
 
 Fallback uses the target's normal Vitest configuration, including skips. It reports the original mapping gap, requested scope, observed execution evidence, and subprocess status. Forge returns exit `1` after fallback because the original selection remains incomplete. A change to `forge.config.json` itself follows the existing configuration-change path, which selects the discovered inventory of each configured target.
 

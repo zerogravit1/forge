@@ -1,7 +1,14 @@
 export type UnmappedChangesPolicy = 'strict' | 'full-target';
 
+export const forgeConfigPath = 'forge.config.json';
+
+export interface SelectionConfig {
+  exclude?: string[];
+}
+
 export interface ForgeConfig {
   version: string;
+  selection?: SelectionConfig;
 
   roots: Record<
     string,

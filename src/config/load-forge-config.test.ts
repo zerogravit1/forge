@@ -55,6 +55,52 @@ describe('validateForgeConfig', () => {
     expect(() => validateForgeConfig(config)).toThrow('Invalid Forge configuration');
   });
 
+  const configurationWithSelection = (selection: unknown) => ({
+    version: '1.0.0',
+    roots: {},
+    adapters: {},
+    runners: {},
+    targets: {},
+    selection,
+  });
+
+  it.each([{}, { exclude: [] }, { exclude: ['README.md', 'docs/**/*.md', '.github/*.yml'] }])(
+    'accepts repository selection setting %j',
+    (selection) => {
+      const config = configurationWithSelection(selection);
+      expect(validateForgeConfig(config)).toEqual(config);
+    },
+  );
+
+  it.each([[null], [[]], ['docs/**'], [{ excludes: ['docs/**'] }], [{ exclude: 'docs/**' }], [{ exclude: [4] }]])(
+    'rejects invalid repository selection setting %j',
+    (selection) => {
+      expect(() => validateForgeConfig(configurationWithSelection(selection))).toThrow(
+        'Invalid Forge configuration: selection',
+      );
+    },
+  );
+
+  it.each([
+    '',
+    '  ',
+    '/README.md',
+    './README.md',
+    'docs//README.md',
+    'docs/',
+    'docs/../README.md',
+    'C:/README.md',
+    'docs\\*.md',
+    '!docs/**',
+    'docs/{..,api}/README.md',
+    'docs/{guide,api}.md',
+    'docs/@(guide|api).md',
+    'docs/**.md',
+  ])('rejects invalid repository exclusion rule %j', (rule) => {
+    const config = configurationWithSelection({ exclude: ['README.md', rule] });
+    expect(() => validateForgeConfig(config)).toThrow('Invalid Forge configuration: selection.exclude[1]');
+  });
+
   const configurationWithExecution = (execution: unknown) => ({
     version: '1.0.0',
     roots: {},

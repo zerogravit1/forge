@@ -100,6 +100,26 @@ describe('selectTests', () => {
     expect(selectTests(changes, dependencies)).toEqual({
       selectedTests: ['src/orders/order-service.test.ts'],
       unmappedChanges: [{ status: 'modified', path: 'src/orders/another-service.ts' }],
+      uncertainTests: [
+        {
+          testFile: 'src/orders/order-service.test.ts',
+          unresolved: [{ file: 'src/orders/order-service.ts', specifier: './missing.js' }],
+        },
+      ],
+    });
+  });
+
+  it('preserves uncertainty when a separate known consumer maps the change', () => {
+    const unresolved = [{ file: 'src/runtime.test.ts', specifier: '<non-literal dynamic import>' }];
+    const result = selectTests(changedFiles, [
+      testDependencies[0],
+      { testFile: 'src/runtime.test.ts', dependencies: [], unresolvedDependencies: unresolved },
+    ]);
+
+    expect(result).toEqual({
+      selectedTests: ['src/orders/order-service.test.ts', 'src/runtime.test.ts'],
+      unmappedChanges: [],
+      uncertainTests: [{ testFile: 'src/runtime.test.ts', unresolved }],
     });
   });
 });

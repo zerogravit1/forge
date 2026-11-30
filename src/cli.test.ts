@@ -869,6 +869,32 @@ describe('configured full-target fallback', () => {
     expect(output()).not.toContain('Full-target fallback');
   });
 
+  it('reports known mapping and unresolved analysis together in a plan', async () => {
+    const output = captureOutput();
+    const target = createTarget(undefined, {
+      selection: {
+        selectedTests: [knownTest, additionalTest],
+        unmappedChanges: [],
+        uncertainTests: [
+          {
+            testFile: additionalTest,
+            unresolved: [{ file: additionalTest, specifier: '<non-literal dynamic import>' }],
+          },
+        ],
+      },
+    });
+
+    const status = await main(['plan'], async () => [workerChange], { targets: [target] });
+
+    expect(status).toBe(0);
+    expect(target.runner.run).not.toHaveBeenCalled();
+    expect(output()).toContain('internal.forge-tests: mapped, uncertain');
+    expect(output()).toContain('Mapped changes: 1');
+    expect(output()).toContain('Unmapped changes: 0');
+    expect(output()).toContain('Uncertain changes: 1');
+    expect(output()).toContain(`Unresolved dependency in ${additionalTest}: "<non-literal dynamic import>"`);
+  });
+
   it('preserves the ordinary config-change run without claiming fallback', async () => {
     const output = captureOutput();
     const target = createTarget('full-target');
@@ -917,11 +943,33 @@ describe('configured full-target fallback', () => {
     const renamed: GitChange = { status: 'renamed', previousPath: 'outside.ts', path: workerChange.path };
     const target = createTarget('full-target', { selection: { selectedTests: [], unmappedChanges: [renamed] } });
 
-    const status = await main(['run'], async () => [renamed], { targets: [target] });
+    const status = await main(['run'], async () => [renamed], {
+      targets: [target],
+      selection: { exclude: [renamed.path] },
+    });
 
     expect(status).toBe(1);
     expect(target.runner.run).not.toHaveBeenCalled();
+    expect(output()).toContain('outside.ts -> src/worker.ts');
     expect(output()).toContain('Full-target fallback refused: renames require a known scope for both paths.');
+  });
+
+  it('reports both excluded rename endpoints and keeps fallback available for a separate active change', async () => {
+    const output = captureOutput();
+    const renamed: GitChange = { status: 'renamed', previousPath: 'src/old.md', path: 'docs/new.md' };
+    const target = createTarget('full-target');
+
+    const status = await main(['run'], async () => [renamed, workerChange], {
+      targets: [target],
+      selection: { exclude: ['src/*.md', 'docs/**'] },
+    });
+
+    expect(status).toBe(1);
+    expect(target.planSelection).toHaveBeenCalledExactlyOnceWith([workerChange], inventory, process.cwd());
+    expect(target.runner.run).toHaveBeenCalledExactlyOnceWith(inventory, process.cwd());
+    expect(output()).toMatch(/Path: src\/old\.md\s+Rule: src\/\*\.md\s+Source: forge\.config\.json/);
+    expect(output()).toMatch(/Path: docs\/new\.md\s+Rule: docs\/\*\*\s+Source: forge\.config\.json/);
+    expect(output()).toContain('Full-target fallback: internal.forge-tests');
   });
 
   it('refuses an unsupported runner even if the target opted in', async () => {

@@ -81,4 +81,74 @@ describe('planValidationTargets', () => {
     expect(vitestTarget.planSelection).not.toHaveBeenCalled();
     expect(javaTarget.planSelection).not.toHaveBeenCalled();
   });
+
+  it('keeps each target outcome for a shared change and counts the mapping gap once', async () => {
+    const change: GitChange = { status: 'modified', path: 'src/shared.ts' };
+    const mapped = createTarget('mapped', 'src/', 'src/mapped.test.ts');
+    vi.mocked(mapped.planSelection).mockResolvedValue({
+      selectedTests: ['src/mapped.test.ts'],
+      unmappedChanges: [],
+      uncertainTests: [
+        { testFile: 'src/mapped.test.ts', unresolved: [{ file: 'src/shared.ts', specifier: './missing.js' }] },
+      ],
+    });
+    const unmapped = createTarget('unmapped', 'src/', 'src/other.test.ts');
+    vi.mocked(unmapped.planSelection).mockResolvedValue({ selectedTests: [], unmappedChanges: [change] });
+    const alsoUnmapped = createTarget('also-unmapped', 'src/', 'src/additional.test.ts');
+    vi.mocked(alsoUnmapped.planSelection).mockResolvedValue({ selectedTests: [], unmappedChanges: [change] });
+
+    const result = await planValidationTargets([change], [mapped, unmapped, alsoUnmapped], process.cwd());
+
+    expect(result.assessments).toEqual([
+      {
+        change,
+        kind: 'targeted',
+        targets: [
+          { targetId: 'mapped', mapping: 'mapped', uncertain: true },
+          { targetId: 'unmapped', mapping: 'unmapped', uncertain: false },
+          { targetId: 'also-unmapped', mapping: 'unmapped', uncertain: false },
+        ],
+      },
+    ]);
+    expect(result.unmappedChanges).toEqual([change]);
+    expect(result.unmatchedChanges).toEqual([]);
+  });
+
+  it('reports a configuration sweep alongside excluded, routed, and unmatched changes', async () => {
+    const { vitestTarget, javaTarget } = createTargets();
+    const config: GitChange = { status: 'renamed', previousPath: 'forge.config.json', path: 'docs/config.json' };
+    const excluded: GitChange = { status: 'deleted', path: 'docs/old.md' };
+    const routed: GitChange = { status: 'modified', path: 'src/cli.ts' };
+    const unmatched: GitChange = { status: 'added', path: 'unknown/file.txt' };
+
+    const result = await planValidationTargets(
+      [config, excluded, routed, unmatched],
+      [vitestTarget, javaTarget],
+      process.cwd(),
+      { exclude: ['forge.config.json', 'docs/**'] },
+    );
+
+    expect(result.assessments).toEqual([
+      { change: config, kind: 'configuration' },
+      {
+        change: excluded,
+        kind: 'excluded',
+        exclusion: { matches: [{ path: excluded.path, rule: 'docs/**', source: 'forge.config.json' }] },
+      },
+      {
+        change: routed,
+        kind: 'targeted',
+        targets: [{ targetId: 'typescript', mapping: 'configuration-sweep', uncertain: false }],
+      },
+      { change: unmatched, kind: 'unmatched' },
+    ]);
+    expect(result.unmatchedChanges).toEqual([unmatched]);
+    expect(result.unmappedChanges).toEqual([]);
+    expect(result.plans.map(({ selection }) => selection.selectedTests)).toEqual([
+      ['src/cli.test.ts'],
+      ['examples/java-orders/src/test/java/com/forge/orders/OrderServiceTest.java'],
+    ]);
+    expect(vitestTarget.planSelection).not.toHaveBeenCalled();
+    expect(javaTarget.planSelection).not.toHaveBeenCalled();
+  });
 });
