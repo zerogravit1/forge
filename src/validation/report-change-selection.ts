@@ -1,5 +1,5 @@
 import type { GitChange } from '../changes/git-changes.js';
-import type { ChangeAssessment, ValidationPlan } from './plan-validation-targets.js';
+import type { ChangeAssessment, TargetChangeAssessment, ValidationPlan } from './plan-validation-targets.js';
 
 function displayPath(path: string): string {
   return path.includes('\t') || path.includes('\n') || path.includes('\r') ? JSON.stringify(path) : path;
@@ -15,20 +15,46 @@ function describeAssessment(assessment: ChangeAssessment): string {
     case 'excluded':
       return 'excluded by configuration';
     case 'configuration':
-      return 'Forge configuration change, full target inventories selected';
+      return [
+        'Forge configuration change, full target inventories requested',
+        ...describeTargets(assessment.targets),
+      ].join(' | ');
+    case 'removed':
+      return 'removed path impact unassessed';
     case 'unmatched':
       return 'no matching validation target';
     case 'targeted':
-      return assessment.targets
-        .map(({ targetId, mapping, uncertain }) => `${targetId}: ${mapping}${uncertain ? ', uncertain' : ''}`)
-        .join(' | ');
+      return describeTargets(assessment.targets).join(' | ');
   }
 }
 
-export function writeChangeSelection({ assessments, plans, unmatchedChanges, unmappedChanges }: ValidationPlan): void {
+function describeTargets(targets: TargetChangeAssessment[] = []): string[] {
+  return targets.map(({ targetId, mapping, uncertain }) => `${targetId}: ${mapping}${uncertain ? ', uncertain' : ''}`);
+}
+
+export function writeChangeSelection({
+  assessments,
+  plans,
+  unmatchedChanges,
+  unmappedChanges,
+  removedChanges,
+  failure,
+}: ValidationPlan): void {
   const excluded = assessments.filter((assessment) => assessment.kind === 'excluded');
+  const unassessed = new Set(removedChanges.map(({ change }) => change));
+  for (const assessment of assessments) {
+    if (
+      (assessment.kind === 'configuration' && failure) ||
+      (assessment.kind === 'targeted' && assessment.targets.some(({ mapping }) => mapping === 'unassessed'))
+    ) {
+      unassessed.add(assessment.change);
+    }
+  }
   const mapped = assessments.filter(
-    (assessment) => assessment.kind === 'targeted' && assessment.targets.every(({ mapping }) => mapping === 'mapped'),
+    (assessment) =>
+      assessment.kind === 'targeted' &&
+      !unassessed.has(assessment.change) &&
+      assessment.targets.every(({ mapping }) => mapping === 'mapped'),
   );
   const configurationSweep = assessments.filter(
     (assessment) =>
@@ -52,9 +78,10 @@ export function writeChangeSelection({ assessments, plans, unmatchedChanges, unm
       `  Excluded changes: ${excluded.length}\n` +
       `  Unmapped changes: ${unmappedChanges.length + unmatchedChanges.length}\n` +
       `  Unmatched changes (included in unmapped): ${unmatchedChanges.length}\n` +
-      `  Changes covered by configuration sweep: ${configurationSweep.length}\n` +
+      `  Unassessed changes: ${unassessed.size}\n` +
+      `  Changes with a configuration sweep requested: ${configurationSweep.length}\n` +
       `  Uncertain changes: ${uncertain.length}\n` +
-      `  Selected test files: ${selectedTests}\n`,
+      `  Selected test files${failure ? ' from completed assessments' : ''}: ${selectedTests}\n`,
   );
 
   if (excluded.length > 0) {
@@ -68,6 +95,19 @@ export function writeChangeSelection({ assessments, plans, unmatchedChanges, unm
     }
   }
 
+  if (removedChanges.length > 0) {
+    process.stdout.write('\nRemoved path impact (unassessed):\n');
+    for (const { path, targetIds } of removedChanges) {
+      const name = path === undefined ? 'Previous path unavailable' : displayPath(path);
+      const scope =
+        targetIds.length > 0
+          ? `current target scope: ${targetIds.join(', ')}`
+          : 'no target matches in current configuration';
+      process.stdout.write(`  ${name}\t${scope}\n`);
+    }
+    process.stdout.write('Selection incomplete: former dependency impact is unassessed.\n');
+  }
+
   if (uncertain.length > 0) {
     process.stdout.write('\nSelection uncertainty (may overlap mapped or unmapped changes):\n');
     for (const { target, selection } of plans) {
@@ -79,4 +119,11 @@ export function writeChangeSelection({ assessments, plans, unmatchedChanges, unm
       }
     }
   }
+}
+
+export function writePlanningFailure({ targetId, phase, error }: NonNullable<ValidationPlan['failure']>): void {
+  const activity = phase === 'discovery' ? 'Discovery' : 'Analysis';
+  console.error(`${activity} failed for target ${targetId}: ${error instanceof Error ? error.message : String(error)}`);
+  process.stdout.write('Selection incomplete: assessment did not finish.\n');
+  process.stdout.write('Execution: not-run (selection assessment unfinished).\n');
 }

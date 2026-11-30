@@ -101,6 +101,30 @@ describe('validateForgeConfig', () => {
     expect(() => validateForgeConfig(config)).toThrow('Invalid Forge configuration: selection.exclude[1]');
   });
 
+  it.each(['docs/[ab].md', 'docs/[a-z][0-9].md', 'docs/[!a].md', 'docs/[^a].md', 'docs/[-a].md'])(
+    'accepts well-formed character classes in %j',
+    (rule) => {
+      const config = configurationWithSelection({ exclude: [rule] });
+      expect(validateForgeConfig(config)).toEqual(config);
+    },
+  );
+
+  it.each([
+    'docs/[.md',
+    'docs/a].md',
+    'docs/[a]].md',
+    'docs/[a[b]].md',
+    'docs/[a/b].md',
+    'docs/[].md',
+    'docs/[!].md',
+    'docs/[^].md',
+    'docs/[z-a].md',
+    'docs/[a--].md',
+  ])('rejects malformed character classes in %j at the configuration boundary', (rule) => {
+    const config = configurationWithSelection({ exclude: ['README.md', rule] });
+    expect(() => validateForgeConfig(config)).toThrow('selection.exclude[1] has a malformed character class');
+  });
+
   const configurationWithExecution = (execution: unknown) => ({
     version: '1.0.0',
     roots: {},

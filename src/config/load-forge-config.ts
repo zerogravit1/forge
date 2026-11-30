@@ -92,9 +92,37 @@ function validateSelection(value: unknown): SelectionConfig {
         `Invalid Forge configuration: selection.exclude[${index}] must be a supported repository-relative glob`,
       );
     }
+    if (!hasWellFormedCharacterClasses(rule)) {
+      throw new Error(`Invalid Forge configuration: selection.exclude[${index}] has a malformed character class`);
+    }
   }
 
   return { exclude };
+}
+
+function hasWellFormedCharacterClasses(rule: string): boolean {
+  for (let index = 0; index < rule.length; index++) {
+    if (rule[index] === ']') return false;
+    if (rule[index] !== '[') continue;
+
+    const end = rule.indexOf(']', index + 1);
+    if (end === -1) return false;
+
+    const members = rule.slice(index + 1, end);
+    if (!members || members === '!' || members === '^' || members.includes('[') || members.includes('/')) {
+      return false;
+    }
+
+    // JavaScript checks the range syntax. Node's glob matcher still decides what matches.
+    try {
+      new RegExp(`[${members.replace(/^!/, '^')}]`, 'u');
+    } catch {
+      return false;
+    }
+    index = end;
+  }
+
+  return true;
 }
 
 function validateRoots(value: unknown): ForgeConfig['roots'] {

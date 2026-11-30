@@ -98,9 +98,11 @@ A complete selection requires defensible decisions for all in-scope discovered t
 
 ### Current selection gate
 
-`run` returns exit `1` before starting a runner when an active change has no matching target. Strict mode also refuses changes without a known test mapping in a matched target. Full-target fallback is opt-in for a single affected TypeScript/Vitest target with a nonempty discovery inventory and no active rename. Fallback retains the original mapping gap and returns exit `1`, regardless of its test outcomes. [Fallback issue #29](https://github.com/zerogravit1/forge/issues/29) · [PR #30](https://github.com/zerogravit1/forge/pull/30)
+`run` returns exit `1` before starting a runner when an active change has no matching target. Strict mode also refuses changes without a known test mapping in a matched target. Full-target fallback is opt-in for a single affected TypeScript/Vitest target with a nonempty discovery inventory. Fallback retains the original mapping gap and returns exit `1`, regardless of its test outcomes. [Fallback issue #29](https://github.com/zerogravit1/forge/issues/29) · [PR #30](https://github.com/zerogravit1/forge/pull/30)
 
 A run can clear the gate while broader uncertainty remains. A known dependency can map a change even when another consumer is untracked, and recognized unresolved imports can add tests through conservative selection. Configured exclusions apply before the gate and are reported with their matching rules. [Change accounting and configured exclusions](https://github.com/zerogravit1/forge/issues/31)
+
+An unfinished target assessment preserves completed decisions and exclusion attribution. Record the failure and unassessed scope separately from completed mapping gaps. Both commands exit `1` when discovery or analysis fails. For active renames, preserve the former path and its current configured scope alongside the destination assessment. The former dependency impact of active renames and deletions remains unassessed with current-tree analysis, so `run` stops before ordinary execution or fallback, including after a configuration sweep. [PR #32](https://github.com/zerogravit1/forge/pull/32)
 
 ### Proposed outcome and fallback rules
 
@@ -132,6 +134,7 @@ Timing fields must be measured, labeled by operation, and nullable when unavaila
 11. Use a worker-only change with direct and transitive subprocess launch fixtures and an unrelated-change control. Prove inclusion or report bounded uncertainty. Independently verify any claimed exclusion.
 12. Interrupted teardown can preserve passing test observations and exit zero while shutdown is unverified. Test fallback with an established target scope, unknown scope, and a known failure with incomplete selection.
 13. Explicit exclusions account for every excluded change. Test overlapping rules, two-sided renames, exclusions-only comparisons, and mixed changes where an excluded file remains in dependency analysis or the test inventory.
+14. A discovery failure preserves established exclusions and mapping decisions and reports unfinished assessments. A cross-target rename with a passing destination and a failing former consumer must stop execution when the former impact is unassessed. A comparison against a deletion remains unassessed even if the analyzed checkout still contains the file.
 
 The expected test mapping must come from each fixture's independently declared dependency relationships, **not** from the Forge-produced plan.
 

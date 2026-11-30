@@ -30,6 +30,12 @@ describe('configured change exclusions', () => {
     ['.github/ci.yml', '.github/*.yml', true],
     ['docs/guide1.md', 'docs/guide?.md', true],
     ['docs/guide1.md', 'docs/guide[0-9].md', true],
+    ['docs/a.md', 'docs/[ab].md', true],
+    ['docs/c.md', 'docs/[ab].md', false],
+    ['docs/b.md', 'docs/[!a].md', true],
+    ['docs/a.md', 'docs/[!a].md', false],
+    ['docs/b.md', 'docs/[^a].md', true],
+    ['docs/a.md', 'docs/[^a].md', false],
   ] as const)('matches %s with %s as %s', (path, rule, expected) => {
     expect(findChangeExclusion({ status: 'modified', path }, { exclude: [rule] })).toEqual(
       expected ? { matches: [match(path, rule)] } : undefined,

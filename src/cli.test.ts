@@ -938,7 +938,7 @@ describe('configured full-target fallback', () => {
     expect(output()).toContain('Full-target fallback refused: exactly one affected validation target is required.');
   });
 
-  it('refuses a rename because fallback cannot establish the scope of both paths', async () => {
+  it('refuses an active rename before fallback when the former impact is unassessed', async () => {
     const output = captureOutput();
     const renamed: GitChange = { status: 'renamed', previousPath: 'outside.ts', path: workerChange.path };
     const target = createTarget('full-target', { selection: { selectedTests: [], unmappedChanges: [renamed] } });
@@ -951,7 +951,9 @@ describe('configured full-target fallback', () => {
     expect(status).toBe(1);
     expect(target.runner.run).not.toHaveBeenCalled();
     expect(output()).toContain('outside.ts -> src/worker.ts');
-    expect(output()).toContain('Full-target fallback refused: renames require a known scope for both paths.');
+    expect(output()).toContain('outside.ts\tno target matches in current configuration');
+    expect(output()).toContain('Execution: not-run (removed path impact is unassessed).');
+    expect(output()).not.toContain('Full-target fallback:');
   });
 
   it('reports both excluded rename endpoints and keeps fallback available for a separate active change', async () => {
@@ -970,6 +972,59 @@ describe('configured full-target fallback', () => {
     expect(output()).toMatch(/Path: src\/old\.md\s+Rule: src\/\*\.md\s+Source: forge\.config\.json/);
     expect(output()).toMatch(/Path: docs\/new\.md\s+Rule: docs\/\*\*\s+Source: forge\.config\.json/);
     expect(output()).toContain('Full-target fallback: internal.forge-tests');
+  });
+
+  it('keeps an active deletion from passing through the configuration sweep', async () => {
+    const output = captureOutput();
+    const target = createTarget('full-target');
+    const deleted: GitChange = { status: 'deleted', path: 'src/removed.ts' };
+    const config: GitChange = { status: 'modified', path: 'forge.config.json' };
+
+    const status = await main(['run'], async () => [deleted, config], { targets: [target] });
+
+    expect(status).toBe(1);
+    expect(target.discoverTestFiles).toHaveBeenCalledOnce();
+    expect(target.planSelection).not.toHaveBeenCalled();
+    expect(target.runner.run).not.toHaveBeenCalled();
+    expect(output()).toContain('Selected test files: 2');
+    expect(output()).toContain('src/removed.ts\tcurrent target scope: internal.forge-tests');
+    expect(output()).toContain('Execution: not-run (removed path impact is unassessed).');
+    expect(output()).not.toContain('Full-target fallback:');
+  });
+
+  it.each(['plan', 'run'])('preserves completed evidence when %s fails to discover a later target', async (command) => {
+    const output = captureOutput();
+    const unmapped: GitChange = { status: 'added', path: 'src/unmapped.ts' };
+    const failed: GitChange = { status: 'modified', path: 'app/value.ts' };
+    const pending: GitChange = { status: 'modified', path: 'later/value.ts' };
+    const excluded: GitChange = { status: 'modified', path: 'README.md' };
+    const completed = createTarget('full-target', {
+      selection: { selectedTests: [knownTest], unmappedChanges: [unmapped] },
+    });
+    const failing = createTarget('full-target', { id: 'internal.app', root: 'app/' });
+    failing.discoverTestFiles.mockRejectedValue(new Error('fixture discovery failed'));
+    const later = createTarget('full-target', { id: 'internal.later', root: 'later/' });
+
+    const status = await main([command], async () => [workerChange, unmapped, failed, pending, excluded], {
+      targets: [completed, failing, later],
+      selection: { exclude: ['README.md'] },
+    });
+
+    expect(status).toBe(1);
+    expect(completed.planSelection).toHaveBeenCalledOnce();
+    expect(later.discoverTestFiles).not.toHaveBeenCalled();
+    for (const { runner } of [completed, failing, later]) expect(runner.run).not.toHaveBeenCalled();
+    expect(output()).toContain('Excluded changes (configured intent):');
+    expect(output()).toContain('Rule: README.md');
+    expect(output()).toContain('Source: forge.config.json');
+    expect(output()).toContain('Mapped changes: 1');
+    expect(output()).toContain('Unmapped changes: 1');
+    expect(output()).toContain('Unassessed changes: 2');
+    expect(output()).toContain('app/value.ts\tinternal.app: unassessed');
+    expect(output()).toContain('later/value.ts\tinternal.later: unassessed');
+    expect(output()).toContain('Discovery failed for target internal.app: fixture discovery failed');
+    expect(output()).toContain('Execution: not-run (selection assessment unfinished).');
+    expect(output()).not.toContain('Full-target fallback:');
   });
 
   it('refuses an unsupported runner even if the target opted in', async () => {
