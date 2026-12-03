@@ -8,6 +8,12 @@ Its North Star is to help engineering teams understand how software changes affe
 
 The goal is not simply to run fewer tests. It is to make validation more trustworthy, efficient, and understandable.
 
+## Portfolio Engineering Standards
+
+This repository adopts the [Launchpad Portfolio SDLC](https://github.com/zerogravit1/launchpad/blob/main/docs/engineering/SDLC.md) as its governing development process.
+
+Follow the SDLC alongside repository-specific engineering instructions and applicable role-specific charters.
+
 ## Supervised Builder mode (opt-in)
 
 When a human explicitly assigns work to **Builder**, follow [Builder v0.1](docs/engineering/BUILDER_V0.1.md) for its responsibilities and workflow. Implementation requires an approved, scoped work order. A general code review request does not activate Builder.
